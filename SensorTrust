@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SensorTrust v1.0 — Verified Baseline</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --subcard: #0b1120;
+      --text: #f8fafc; --muted: #94a3b8; --green: #22c55e;
+      --yellow: #eab308; --red: #ef4444; --blue: #38bdf8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); max-width: 960px; margin-inline: auto; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid #334155; padding-bottom: 12px; }
+    h1 { font-size: 1.25rem; margin: 0; color: var(--blue); }
+    .subtitle { font-size: 0.82rem; color: var(--muted); }
+    .grid-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .grid-nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .card { background: var(--card); border-radius: 12px; padding: 14px; border: 1px solid #334155; }
+    .node-card { background: var(--subcard); border-radius: 10px; padding: 12px; border: 1px solid #334155; }
+    .node-header { display: flex; justify-content: space-between; align-items: center; }
+    .node-val { font-size: 1.3rem; font-weight: 700; margin: 6px 0; }
+    .label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .value { font-size: 1.65rem; font-weight: 700; margin: 4px 0; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; }
+    .ok { background: rgba(34, 197, 94, 0.2); color: var(--green); }
+    .warn { background: rgba(234, 179, 8, 0.2); color: var(--yellow); }
+    .bad { background: rgba(239, 68, 68, 0.2); color: var(--red); }
+    canvas { width: 100%; height: 175px; background: var(--subcard); border-radius: 10px; border: 1px solid #334155; display: block; }
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin-top: 12px; }
+    button { padding: 12px 10px; border: none; border-radius: 9px; font-weight: 600; font-size: 0.85rem; cursor: pointer; color: white; background: #334155; touch-action: manipulation; }
+    button.active { outline: 2px solid var(--blue); background: #1d4ed8; }
+    button.danger { background: #991b1b; }
+    button.danger.active { background: #dc2626; outline: 2px solid #fca5a5; }
+    button.critical { background: #581c87; }
+    button.critical.active { background: #7e22ce; outline: 2px solid #d8b4fe; }
+    .log-box { margin-top: 12px; background: var(--subcard); border: 1px solid #334155; border-radius: 10px; padding: 12px; font-size: 0.83rem; line-height: 1.45; }
+    .meta-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #334155; font-size: 0.8rem; }
+    select { background: #1e293b; color: var(--text); border: 1px solid #475569; border-radius: 6px; padding: 6px 8px; font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>SensorTrust v1.0 — Verified Baseline</h1>
+      <div class="subtitle">Two-Stage Peer Consensus, Recovery Hysteresis &amp; Auto-Control Lockout</div>
+    </div>
+    <span class="badge ok" id="metricsBadge">False Triggers Prevented: 0</span>
+  </header>
+
+  <div class="card" style="margin-bottom: 14px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <span class="label">Sensor Health Monitor (4 Independent Nodes)</span>
+      <span class="subtitle" id="healthyCount">4 / 4 Nodes Trusted</span>
+    </div>
+    <div class="grid-nodes" id="nodeGrid"></div>
+  </div>
+
+  <div class="grid-top">
+    <div class="card">
+      <div class="label">Verified Consensus Moisture</div>
+      <div class="value" id="verifiedVal">42.0%</div>
+      <div class="subtitle" id="sourceLabel">Trusted Nodes: S1, S2, S3, S4</div>
+    </div>
+    <div class="card">
+      <div class="label">Protected Actuator Decision</div>
+      <div class="value" id="pumpState" style="font-size: 1.2rem;">STANDBY (OFF)</div>
+      <div class="subtitle" id="naivePump">Unprotected S1 Controller: STANDBY</div>
+    </div>
+    <div class="card">
+      <div class="label">Total-Failure Lockout Policy</div>
+      <div style="margin: 8px 0;">
+        <select id="policySelect">
+          <option value="OFF">Force OFF (Prevent Flooding)</option>
+          <option value="HOLD">Hold Last Safe State (Memory)</option>
+        </select>
+      </div>
+      <div class="subtitle" id="lastSafeLabel">Stored Last Safe State: OFF</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="margin-bottom:8px;">
+      <span class="label">Telemetry: Raw S1 (Blue/Red) vs. Verified Consensus (Green)</span>
+    </div>
+    <canvas id="chart" width="840" height="175"></canvas>
+    <div class="controls">
+
+      <button id="btnNormal" type="button" class="active">1. Normal Operation</button>
+      <button id="btnStuck" type="button" class="danger">2. Stuck Sensor (S1)</button>
+      <button id="btnSpike" type="button" class="danger">3. Electrical Noise (S1)</button>
+      <button id="btnDrift" type="button" class="danger">4. Calibration Drift (S2)</button>
+      <button id="btnTotalFail" type="button" class="critical">5. All Sensors Fail</button>
+      <button id="btnSpeak" type="button">Read Alert Aloud</button>
+      <select id="speechLanguage">
+  <option value="en-IN">English</option>
+  <option value="ml-IN">Malayalam</option>
+      </select>
+    </div>
+    <div class="log-box">
+      <strong>Diagnostic Reasoning:</strong>
+      <div id="reasonText" style="color: var(--green); margin-top: 4px;">
+        All 4 nodes passed individual integrity checks and peer consensus verification.
+      </div>
+      <div class="meta-row">
+        <span><strong>Threshold:</strong> Irrigate &lt; 30% | <strong>Recovery Hysteresis:</strong> 4 valid cycles</span>
+        <span id="alertFlag" style="color: var(--muted);">Event Log: Nominal</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var scenario = 'normal';
+    var tick = 0;
+    var maxPoints = 45;
+    var s1History = [];
+    var consensusHistory = [];
+    var lastSafePumpOn = false;
+    var preventedFalseTriggers = 0;
+    var previousBlockedRequest = false;
+    var RECOVERY_REQUIRED = 4;
+    // Minimum trusted sensors required for automatic irrigation
+var MIN_TRUSTED_FOR_AUTO = 3;
+
+    var sensors = [
+      { id: 'S1', history: [], drift: 0, trust: 100, status: 'Healthy', reading: 42.0, reason: 'Nominal', cleanStreak: 4, faulted: false },
+      { id: 'S2', history: [], drift: 0, trust: 100, status: 'Healthy', reading: 42.0, reason: 'Nominal', cleanStreak: 4, faulted: false },
+      { id: 'S3', history: [], drift: 0, trust: 100, status: 'Healthy', reading: 42.0, reason: 'Nominal', cleanStreak: 4, faulted: false },
+      { id: 'S4', history: [], drift: 0, trust: 100, status: 'Healthy', reading: 42.0, reason: 'Nominal', cleanStreak: 4, faulted: false }
+    ];
+
+ 
+function createSensors() {
+  return [
+    { id: 'S1', history: [], drift: 0, trust: 100, status: 'Healthy', reading: 42.0, reason: 'Nominal', cleanStreak: 4, faulted: false },
+    { id: 'S2', history: [], drift: 0, trust: 100, status: 'Healthy', reading: 42.0, reason: 'Nominal', cleanStreak: 4, faulted: false },
+    { id: 'S3', history: [], drift: 0, trust: 100, status: 'Healthy', reading: 42.0, reason: 'Nominal', cleanStreak: 4, faulted: false },
+    { id: 'S4', history: [], drift: 0, trust: 100, status: 'Healthy', reading: 42.0, reason: 'Nominal', cleanStreak: 4, faulted: false }
+  ];
+}
+
+function setScenario(newScenario, buttonId) {
+
+  // Select the new scenario
+  scenario = newScenario;
+
+  // Reset simulation time
+  tick = 0;
+
+  // Reset all sensor states
+  sensors = createSensors();
+
+  // Clear old graph readings
+  s1History = [];
+  consensusHistory = [];
+
+  // Reset stored pump state
+  lastSafePumpOn = false;
+
+  // Reset the false-trigger counter
+  preventedFalseTriggers = 0;
+  previousBlockedRequest = false;
+
+  // Update active scenario button
+  document.querySelectorAll('.controls button')
+    .forEach(function(button) {
+      button.classList.remove('active');
+    });
+
+  var selectedButton = document.getElementById(buttonId);
+
+  if (selectedButton) {
+    selectedButton.classList.add('active');
+  }
+
+  // Generate a fresh reading and update the dashboard
+  stepSimulation();
+
+  console.log('Scenario reset successfully:', newScenario);
+}
+
+    document.getElementById('btnNormal').addEventListener('click', function() { setScenario('normal', 'btnNormal'); });
+    document.getElementById('btnStuck').addEventListener('click', function() { setScenario('stuck', 'btnStuck'); });
+    document.getElementById('btnSpike').addEventListener('click', function() { setScenario('spike', 'btnSpike'); });
+    document.getElementById('btnDrift').addEventListener('click', function() { setScenario('drift', 'btnDrift'); });
+    document.getElementById('btnTotalFail').addEventListener('click', function() { setScenario('totalFail', 'btnTotalFail'); });
+
+    function computeMedian(arr) {
+      if (arr.length === 0) return null;
+      var sorted = arr.slice().sort(function(a, b) { return a - b; });
+      var mid = Math.floor(sorted.length / 2);
+      return (sorted.length % 2 !== 0) ? sorted.at(mid) : (sorted.at(mid - 1) + sorted.at(mid)) / 2;
+    }
+
+    function stepSimulation() {
+      tick++;
+      var trueSoil = 42.0 + Math.sin(tick * 0.14) * 2.0;
+
+      sensors.forEach(function(s, idx) {
+        var noise = (Math.random() - 0.5) * 0.7;
+        var val = trueSoil + noise;
+        if (scenario === 'stuck' && s.id === 'S1') {
+          val = 18.2;
+        } else if (scenario === 'spike' && s.id === 'S1') {
+          val = (tick % 2 === 0) ? 6.0 : trueSoil + (Math.random() - 0.5) * 24;
+        } else if (scenario === 'drift' && s.id === 'S2') {
+          s.drift -= 1.6;
+          val = Math.max(4, trueSoil + s.drift);
+        } else if (scenario === 'totalFail') {
+          if (idx === 0 || idx === 3) val = null;
+          else if (idx === 1) val = 14.0;
+          else val = (tick % 2 === 0) ? 88.0 : 4.0;
+        }
+        s.reading = val;
+        if (val !== null) {
+          s.history.push(val);
+          if (s.history.length > 10) s.history.shift();
+        } else {
+          s.history = [];
+        }
+      });
+
+      var stage1Candidates = [];
+      sensors.forEach(function(s) {
+        s.stage1Issues = [];
+        s.stage1Penalty = 0;
+        if (s.reading === null) {
+          s.stage1Penalty = 100;
+          s.stage1Issues.push('Link timeout');
+          return;
+        }
+        if (s.history.length >= 6) {
+          var recent6 = s.history.slice(-6);
+          var maxVal = Math.max.apply(null, recent6);
+          var minVal = Math.min.apply(null, recent6);
+          if (maxVal - minVal < 0.04) {
+            s.stage1Penalty += 75;
+            s.stage1Issues.push('Stuck flatline');
+          }
+        }
+        if (s.history.length >= 2) {
+          var delta = Math.abs(s.history.at(-1) - s.history.at(-2));
+          if (delta > 7.0) {
+            s.stage1Penalty += 65;
+            s.stage1Issues.push('Noise spike (' + delta.toFixed(1) + '%/s)');
+          }
+        }
+        if (s.stage1Penalty < 40) {
+          stage1Candidates.push(s.reading);
+        }
+      });
+
+      var cleanPeerMedian = computeMedian(stage1Candidates);
+
+      sensors.forEach(function(s) {
+        if (s.reading === null) {
+          s.trust = 0; s.status = 'Disconnected'; s.reason = 'No packet received'; s.cleanStreak = 0; s.faulted = true;
+          return;
+        }
+        var totalPenalty = s.stage1Penalty;
+        var issues = s.stage1Issues.slice();
+        if (cleanPeerMedian !== null && stage1Candidates.length >= 2) {
+          var diff = Math.abs(s.reading - cleanPeerMedian);
+          if (diff > 5.5) {
+            totalPenalty += Math.min(60, Math.round(diff * 3.5));
+            issues.push('Drift (' + diff.toFixed(1) + '% off clean peers)');
+          }
+        }
+        var rawTrust = Math.max(0, Math.min(100, 100 - totalPenalty));
+        if (rawTrust < 60) {
+          s.faulted = true; s.cleanStreak = 0; s.trust = rawTrust;
+          s.status = issues.length > 0 ? issues.at(0).split(' ').at(0) : 'Faulty';
+          s.reason = issues.join(', ');
+        } else {
+          if (s.faulted) {
+            s.cleanStreak++;
+            if (s.cleanStreak >= RECOVERY_REQUIRED) {
+              s.faulted = false; s.trust = rawTrust; s.status = 'Healthy'; s.reason = 'Recovered & verified';
+            } else {
+              s.trust = 50; s.status = 'Recovering'; s.reason = 'Verifying stability (' + s.cleanStreak + '/' + RECOVERY_REQUIRED + ')';
+            }
+          } else {
+            s.trust = rawTrust; s.status = 'Healthy'; s.reason = 'Nominal signal';
+          }
+        }
+      });
+
+      var trustedNodes = sensors.filter(function(s) { return !s.faulted && s.trust >= 60 && s.reading !== null; });
+      var verifiedMoisture = null;
+      if (trustedNodes.length > 0) {
+        var sum = 0;
+        trustedNodes.forEach(function(n) { sum += n.reading; });
+        verifiedMoisture = sum / trustedNodes.length;
+      }
+
+      var primarySensor = sensors.at(0);
+      s1History.push(primarySensor.reading);
+      if (s1History.length > maxPoints) s1History.shift();
+      // Only record consensus when the minimum sensor quorum is available
+if (trustedNodes.length >= MIN_TRUSTED_FOR_AUTO) {
+  consensusHistory.push(verifiedMoisture);
+} else {
+  consensusHistory.push(null);
+}
+      if (consensusHistory.length > maxPoints) consensusHistory.shift();
+
+      renderDashboard(trustedNodes, verifiedMoisture, primarySensor);
+      drawChart(primarySensor);
+    }
+
+  function renderDashboard(trustedNodes, verifiedMoisture, primarySensor) {
+  var grid = document.getElementById('nodeGrid');
+  grid.textContent = '';
+
+  // Display individual sensor cards
+  sensors.forEach(function(s) {
+    var isOk = !s.faulted && s.trust >= 60;
+
+    var badgeClass = isOk
+      ? 'ok'
+      : (s.reading === null ? 'bad' : 'warn');
+
+    var valText = (s.reading === null)
+      ? 'NO SIGNAL'
+      : s.reading.toFixed(1) + '%';
+
+    var card = document.createElement('div');
+    card.className = 'node-card';
+
+    var topRow = document.createElement('div');
+    topRow.className = 'node-header';
+
+    var title = document.createElement('strong');
+    title.textContent = s.id;
+
+    var badge = document.createElement('span');
+    badge.className = 'badge ' + badgeClass;
+    badge.textContent = s.status + ' (' + s.trust + '%)';
+
+    topRow.appendChild(title);
+    topRow.appendChild(badge);
+
+    var valDiv = document.createElement('div');
+    valDiv.className = 'node-val';
+    valDiv.textContent = valText;
+
+    var subDiv = document.createElement('div');
+    subDiv.className = 'subtitle';
+    subDiv.textContent = s.reason;
+
+    card.appendChild(topRow);
+    card.appendChild(valDiv);
+    card.appendChild(subDiv);
+
+    grid.appendChild(card);
+  });
+
+  // Dashboard elements
+  var verifiedEl = document.getElementById('verifiedVal');
+  var sourceEl = document.getElementById('sourceLabel');
+  var pumpEl = document.getElementById('pumpState');
+  var naiveEl = document.getElementById('naivePump');
+  var reasonEl = document.getElementById('reasonText');
+  var alertEl = document.getElementById('alertFlag');
+  var lastSafeEl = document.getElementById('lastSafeLabel');
+
+  document.getElementById('healthyCount').textContent =
+    trustedNodes.length + ' / 4 Nodes Trusted';
+
+  // Unprotected single-sensor decision (for comparison only)
+  var s1Raw = primarySensor.reading;
+  var naiveTrigger = (s1Raw !== null && s1Raw < 30.0);
+
+  naiveEl.textContent = naiveTrigger
+    ? 'Unprotected S1: PUMP ON (SINGLE-SENSOR DECISION)'
+    : 'Unprotected S1: STANDBY';
+
+naiveEl.style.color = naiveTrigger
+    ? 'var(--red)'
+    : 'var(--muted)';
+
+  // Identify rejected sensors
+  var untrustedNodes = sensors.filter(function(s) {
+    return s.faulted || s.trust < 60 || s.reading === null;
+  });
+
+  // SAFETY GATE: Minimum three trusted sensors
+  var quorumAvailable =
+    trustedNodes.length >= MIN_TRUSTED_FOR_AUTO;
+
+  // Case 1: Three or four trusted sensors
+  if (quorumAvailable) {
+
+    verifiedEl.textContent = verifiedMoisture.toFixed(1) + '%';
+    verifiedEl.style.color = 'var(--green)';
+
+    sourceEl.textContent =
+      'Trusted Nodes: ' +
+      trustedNodes.map(function(n) {
+        return n.id;
+      }).join(', ');
+
+    // Automatic irrigation decision
+    var protectedPumpOn = verifiedMoisture < 30.0;
+
+    // Update last safe state only with sufficient trusted sensors
+    lastSafePumpOn = protectedPumpOn;
+
+    lastSafeEl.textContent =
+      'Stored Last Safe State: ' +
+      (lastSafePumpOn ? 'ON' : 'OFF');
+
+    pumpEl.textContent = protectedPumpOn
+      ? 'IRRIGATION ON (SIMULATED)'
+      : 'STANDBY (OFF)';
+
+    pumpEl.style.color = untrustedNodes.length > 0
+      ? 'var(--yellow)'
+      : 'var(--text)';
+
+    if (untrustedNodes.length > 0) {
+
+      reasonEl.style.color = 'var(--yellow)';
+
+      var names = [];
+
+      untrustedNodes.forEach(function(u) {
+        names.push(u.id + ' (' + u.reason + ')');
+      });
+
+      reasonEl.textContent =
+        'DEGRADED OPERATION: Quarantined ' +
+        names.join('; ') +
+        '. Automatic operation permitted with ' +
+        trustedNodes.length +
+        ' trusted sensors.';
+
+      var ids = [];
+
+      untrustedNodes.forEach(function(u) {
+        ids.push(u.id);
+      });
+
+      alertEl.style.color = 'var(--yellow)';
+      alertEl.textContent =
+        'Event Log: Maintenance Flag for ' + ids.join(', ');
+
+    } else {
+
+      reasonEl.style.color = 'var(--green)';
+      reasonEl.textContent =
+        'All 4 nodes passed individual integrity checks and peer consensus verification.';
+
+      alertEl.style.color = 'var(--muted)';
+      alertEl.textContent = 'Event Log: Nominal';
+    }
+
+  } else {
+
+    // Case 2: Two, one or zero trusted sensors
+    // Automatic irrigation is always locked OFF.
+
+    verifiedEl.style.color = 'var(--red)';
+
+    if (trustedNodes.length > 0) {
+
+      verifiedEl.textContent =
+        verifiedMoisture.toFixed(1) + '% (INSUFFICIENT)';
+
+      sourceEl.textContent =
+        'Trusted Nodes: ' +
+        trustedNodes.map(function(n) {
+          return n.id;
+        }).join(', ') +
+        ' (' + trustedNodes.length + '/4)';
+
+    } else {
+
+      verifiedEl.textContent = 'UNVERIFIED';
+      sourceEl.textContent = 'Trusted Nodes: NONE (0/4)';
+    }
+
+    pumpEl.textContent = 'LOCKED OFF (SAFETY LOCKOUT)';
+    pumpEl.style.color = 'var(--red)';
+
+    lastSafeEl.textContent =
+      'Stored Last Safe State: ' +
+      (lastSafePumpOn ? 'ON' : 'OFF');
+
+    reasonEl.style.color = 'var(--red)';
+
+    reasonEl.textContent =
+      'INSUFFICIENT TRUSTED SENSORS: Only ' +
+      trustedNodes.length +
+      ' of 4 sensors are trusted. At least ' +
+      MIN_TRUSTED_FOR_AUTO +
+      ' are required. Automatic irrigation suspended. Manual inspection required.';
+
+    alertEl.style.color = 'var(--red)';
+    alertEl.textContent =
+      'Event Log: Safety Lockout Alert Logged';
+  }
+
+  // Count each blocked single-sensor request only once
+var blockedRequest = naiveTrigger &&
+  (!quorumAvailable || verifiedMoisture >= 30.0);
+
+if (blockedRequest && !previousBlockedRequest) {
+  preventedFalseTriggers++;
+}
+
+previousBlockedRequest = blockedRequest;
+
+// Update counter display
+  document.getElementById('metricsBadge').textContent =
+    'False Triggers Prevented: ' + preventedFalseTriggers;
+}
+
+
+    function drawChart(primarySensor) {
+      var canvas = document.getElementById('chart');
+      var ctx = canvas.getContext('2d');
+      var w = canvas.width;
+      var h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      var threshY = h - (30 / 100) * h;
+      ctx.strokeStyle = 'rgba(234, 179, 8, 0.35)';
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(0, threshY);
+      ctx.lineTo(w, threshY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#eab308';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('30% Irrigation Threshold', 10, threshY - 6);
+
+      function plotSeries(data, color, width) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        var drawing = false;
+        data.forEach(function(val, i) {
+          if (val === null || val === undefined) { drawing = false; return; }
+          var x = (i / (maxPoints - 1)) * w;
+          var y = h - (Math.max(0, Math.min(100, val)) / 100) * h;
+          if (!drawing) { ctx.moveTo(x, y); drawing = true; }
+          else { ctx.lineTo(x, y); }
+        });
+        ctx.stroke();
+      }
+
+      var s1Color = (primarySensor.faulted || primarySensor.trust < 60) ? '#ef4444' : '#38bdf8';
+      plotSeries(s1History, s1Color, 2.2);
+      plotSeries(consensusHistory, '#22c55e', 3);
+    }
+
+    for (var k = 0; k < 15; k++) { stepSimulation(); }
+    setInterval(stepSimulation, 1000);
+    document.getElementById('btnSpeak').addEventListener('click', async function() {
+  var message = document.getElementById('reasonText').innerText;
+  var language = document.getElementById('speechLanguage').value;
+
+  try {
+    this.textContent = 'Generating speech...';
+
+    var response = await fetch(
+      'https://winter-lab-1944sensortrustapi.alfiyasalam04.workers.dev',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: message,
+          language: language
+        })
+      }
+    );
+
+    var result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || 'Speech request failed');
+    }
+
+    if (!result.audios || !result.audios[0]) {
+      throw new Error('No audio received');
+    }
+
+    var binary = atob(result.audios[0]);
+    var bytes = new Uint8Array(binary.length);
+
+    for (var i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    var audioBlob = new Blob([bytes], { type: 'audio/wav' });
+    var audioUrl = URL.createObjectURL(audioBlob);
+    var audio = new Audio(audioUrl);
+
+    audio.onended = function() {
+      URL.revokeObjectURL(audioUrl);
+    };
+
+    await audio.play();
+
+  } catch (error) {
+    alert('Speech error: ' + error.message);
+  } finally {
+    this.textContent = 'Read Alert Aloud';
+  }
+});
+  </script>
+</body>
+</html>
